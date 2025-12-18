@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Rugby Runner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #2e7d32;
+  overflow: hidden;
+  font-family: Arial, sans-serif;
+}
+canvas { display: block; }
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.6);
+  color: white;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  z-index: 10;
+}
+.overlay button {
+  margin-top: 15px;
+  padding: 10px 18px;
+  font-size: 16px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="gameOver" class="overlay">
+  <h1>💥 Tackled!</h1>
+  <p>You ran out of lives</p>
+  <button onclick="restart()">Restart</button>
+</div>
+
+<div id="win" class="overlay">
+  <h1>🏉 Try Scored!</h1>
+  <p>You broke the line and scored!</p>
+  <button onclick="restart()">Play Again</button>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+const pitchPadding = 60;
+const player = { x: 120, y: canvas.height / 2, r: 18, speed: 5 };
+let keys = {};
+let defenders = [];
+let lives = 3;
+let defendersPassed = 0;
+let finishVisible = false;
+let finished = false;
+let flash = 0;
+const finishX = () => canvas.width - 120;
+
+// Moving vertical lines
+let verticalLines = [];
+for (let x = 0; x < canvas.width; x += 80) verticalLines.push(x);
+
+window.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+function createDefender() {
+  defenders.push({
+    x: canvas.width + 40,
+    y: Math.random() * (canvas.height - pitchPadding * 2) + pitchPadding,
+    w: 30,
+    h: 40,
+    speed: 3 + Math.min(defendersPassed / 10, 4),
+    pattern: Math.floor(Math.random() * 3),
+    phase: Math.random() * Math.PI * 2,
+    passed: false
+  });
+}
+
+function update() {
+  if (finished) return;
+
+  if (keys['arrowup'] || keys['w']) player.y -= player.speed;
+  if (keys['arrowdown'] || keys['s']) player.y += player.speed;
+  if (finishVisible) {
+    if (keys['arrowleft'] || keys['a']) player.x -= player.speed;
+    if (keys['arrowright'] || keys['d']) player.x += player.speed;
+  }
+
+  player.y = Math.max(pitchPadding + player.r, Math.min(canvas.height - pitchPadding - player.r, player.y));
+  player.x = Math.max(player.r, Math.min(canvas.width - player.r, player.x));
+
+  if (!finishVisible && Math.random() < 0.035) createDefender();
+
+  defenders.forEach(d => {
+    d.x -= d.speed;
+    if (d.pattern === 1) d.y += Math.sin(d.phase += 0.1) * 2;
+    if (d.pattern === 2) d.y += Math.cos(d.phase += 0.08) * 3;
+
+    if (!d.passed && d.x + d.w < player.x) {
+      d.passed = true;
+      defendersPassed++;
+      if (defendersPassed >= 50) finishVisible = true;
+    }
+  });
+
+  defenders = defenders.filter(d => d.x + d.w > 0);
+
+  defenders.forEach(d => {
+    const dx = Math.abs(player.x - (d.x + d.w / 2));
+    const dy = Math.abs(player.y - (d.y + d.h / 2));
+    if (dx < player.r + d.w / 2 && dy < player.r + d.h / 2) {
+      lives--;
+      flash = 10;
+      d.x = -100;
+      if (lives <= 0) endGame(false);
+    }
+  });
+
+  if (finishVisible && player.x >= finishX()) endGame(true);
+
+  // Vertical lines move slightly slower than defenders for depth effect
+  let maxDefenderSpeed = defenders.length ? Math.max(...defenders.map(d => d.speed)) : 3;
+  let lineSpeed = maxDefenderSpeed * 0.7; // slower than defenders
+  for (let i = 0; i < verticalLines.length; i++) {
+    verticalLines[i] -= lineSpeed;
+    if (verticalLines[i] < -40) verticalLines[i] = canvas.width;
+  }
+
+  if (flash > 0) flash--;
+}
+
+function drawPitch() {
+  ctx.fillStyle = '#2e7d32';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // moving stripes
+  for (let i = 0; i < verticalLines.length; i++) {
+    let x = verticalLines[i];
+    ctx.fillStyle = (i % 2 === 0) ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)';
+    ctx.fillRect(x, 0, 40, canvas.height);
+  }
+
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, pitchPadding);
+  ctx.lineTo(canvas.width, pitchPadding);
+  ctx.moveTo(0, canvas.height - pitchPadding);
+  ctx.lineTo(canvas.width, canvas.height - pitchPadding);
+  ctx.stroke();
+}
+
+function drawFinish() {
+  if (!finishVisible) return;
+  ctx.fillStyle = '#1b5e20';
+  ctx.fillRect(finishX(), pitchPadding, canvas.width - finishX(), canvas.height - pitchPadding * 2);
+
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(finishX(), pitchPadding, canvas.width - finishX(), canvas.height - pitchPadding * 2);
+
+  const postX = finishX() + 50;
+  const centerY = canvas.height / 2;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(postX, centerY - 80);
+  ctx.lineTo(postX, centerY + 80);
+  ctx.moveTo(postX + 40, centerY - 80);
+  ctx.lineTo(postX + 40, centerY + 80);
+  ctx.moveTo(postX, centerY);
+  ctx.lineTo(postX + 40, centerY);
+  ctx.stroke();
+}
+
+function drawDefender(d) {
+  ctx.fillStyle = '#0d47a1';
+  ctx.fillRect(d.x, d.y, d.w, d.h);
+  ctx.fillStyle = '#ffccbc';
+  ctx.beginPath();
+  ctx.arc(d.x + d.w / 2, d.y - 6, 6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// Player as just rugby ball
+function drawPlayer() {
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(Math.PI / 6);
+  ctx.fillStyle = '#8d4b20';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 22, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-10, 0);
+  ctx.lineTo(10, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// HUD box with hearts
+function drawHUD() {
+  const boxWidth = 180;
+  const boxHeight = 60;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.85)';
+  ctx.roundRect(10, 10, boxWidth, boxHeight, 10);
+  ctx.fill();
+
+  // Draw lives as hearts
+  ctx.fillStyle = 'red';
+  const heartSize = 18;
+  for (let i = 0; i < lives; i++) {
+    ctx.fillText('❤️', 20 + i * (heartSize + 5), 35);
+  }
+
+  // Defenders passed counter
+  ctx.fillStyle = '#fff';
+  ctx.font = '18px Arial';
+  ctx.fillText('Defenders: ' + defendersPassed + '/50', 20, 60);
+}
+
+// Rounded rect helper
+CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r){
+  if(w<2*r) r=w/2;
+  if(h<2*r) r=h/2;
+  this.beginPath();
+  this.moveTo(x+r, y);
+  this.arcTo(x+w, y, x+w, y+h, r);
+  this.arcTo(x+w, y+h, x, y+h, r);
+  this.arcTo(x, y+h, x, y, r);
+  this.arcTo(x, y, x+w, y, r);
+  this.closePath();
+  return this;
+}
+
+function draw() {
+  drawPitch();
+  drawFinish();
+  defenders.forEach(drawDefender);
+  drawPlayer();
+  drawHUD();
+
+  if (flash > 0) {
+    ctx.fillStyle = 'rgba(255,0,0,0.3)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function endGame(win) {
+  finished = true;
+  document.getElementById(win ? 'win' : 'gameOver').style.display = 'flex';
+}
+
+function restart() {
+  lives = 3;
+  defendersPassed = 0;
+  defenders = [];
+  finishVisible = false;
+  player.x = 120;
+  player.y = canvas.height / 2;
+  finished = false;
+  document.getElementById('gameOver').style.display = 'none';
+  document.getElementById('win').style.display = 'none';
+}
+
+loop();
+</script>
+</body>
+</html>
